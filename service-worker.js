@@ -1,4 +1,4 @@
-const CACHE_NAME = 'libre-tv-cache-v1';
+const CACHE_NAME = 'libre-tv-cache-v2';
 const urlsToCache = [
   '/',
   '/css/styles.css',
@@ -11,30 +11,40 @@ const urlsToCache = [
   '/libs/DPlayer.min.js',
   '/libs/hls.min.js',
   '/libs/sha256.min.js',
-  '/https://images.icon-icons.com/38/PNG/512/retrotv_5520.png',
   '/manifest.json'
 ];
 
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => {
-        console.log('Opened cache');
-        return cache.addAll(urlsToCache);
-      })
+      .then(cache => cache.addAll(urlsToCache))
+      .then(() => self.skipWaiting())
   );
 });
 
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+// Stale-while-revalidate: serve cache instantly, refresh it in the
+// background so code updates reach users on the next visit instead of
+// being stuck on the first cached version forever.
 self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request)
-      .then(response => {
-        // Cache hit - return response
-        if (response) {
-          return response;
+    caches.match(event.request).then(cached => {
+      const network = fetch(event.request).then(response => {
+        if (response && response.ok && new URL(event.request.url).origin === self.location.origin) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
         }
-        return fetch(event.request);
-      }
-    )
+        return response;
+      }).catch(() => cached);
+      return cached || network;
+    })
   );
 });
